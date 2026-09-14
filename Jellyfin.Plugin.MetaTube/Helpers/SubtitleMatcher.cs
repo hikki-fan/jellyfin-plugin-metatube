@@ -7,6 +7,15 @@ public static class SubtitleMatcher
 {
     public const string ChineseSubtitle = "中文字幕";
 
+    public sealed class BadgeSelection
+    {
+        public bool HasChineseSubtitle { get; init; }
+
+        public bool ShouldApplyBadge { get; init; }
+
+        public string Badge { get; init; }
+    }
+
     private static readonly HashSet<string> VideoExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
         ".3gp", ".asf", ".avi", ".divx", ".flv", ".iso", ".m2ts", ".m4v", ".mkv",
@@ -25,8 +34,58 @@ public static class SubtitleMatcher
         if (item == null)
             return false;
 
-        return HasEmbeddedChineseSubtitle(item.FileNameWithoutExtension) ||
-               HasExternalChineseSubtitle(item.Path);
+        return GetBadgeSelection(item, "zimu.png", enableVariantBadges: false).HasChineseSubtitle;
+    }
+
+    /// <summary>
+    /// Resolves the image badge independently from the Chinese-subtitle genre.
+    /// U denotes uncensored media, while UC (or U plus an external/embedded
+    /// Chinese subtitle marker) denotes uncensored media with Chinese subtitles.
+    /// The opt-in flag preserves the existing generic BadgeUrl behavior.
+    /// </summary>
+    public static BadgeSelection GetBadgeSelection(
+        BaseItem item,
+        string genericBadge,
+        bool enableVariantBadges)
+    {
+        if (item == null)
+            return new BadgeSelection();
+
+        return GetBadgeSelection(
+            item.FileNameWithoutExtension,
+            HasExternalChineseSubtitle(item.Path),
+            genericBadge,
+            enableVariantBadges);
+    }
+
+    public static BadgeSelection GetBadgeSelection(
+        string filename,
+        bool hasExternalChineseSubtitle,
+        string genericBadge,
+        bool enableVariantBadges)
+    {
+        var normalizedFilename = RemovePreservedVideoExtension(filename);
+        var hasEmbeddedChineseSubtitle = HasEmbeddedChineseSubtitle(normalizedFilename);
+        var hasChineseSubtitle = hasEmbeddedChineseSubtitle || hasExternalChineseSubtitle;
+        var hasUncensoredMarker = HasTag(normalizedFilename, "U", "UC");
+        var fallbackBadge = string.IsNullOrWhiteSpace(genericBadge) ? "zimu.png" : genericBadge;
+
+        if (enableVariantBadges && hasUncensoredMarker)
+        {
+            return new BadgeSelection
+            {
+                HasChineseSubtitle = hasChineseSubtitle,
+                ShouldApplyBadge = true,
+                Badge = hasChineseSubtitle ? "uc.png" : "u.png"
+            };
+        }
+
+        return new BadgeSelection
+        {
+            HasChineseSubtitle = hasChineseSubtitle,
+            ShouldApplyBadge = hasChineseSubtitle,
+            Badge = hasChineseSubtitle ? fallbackBadge : null
+        };
     }
 
     public static bool HasEmbeddedChineseSubtitle(string filename)

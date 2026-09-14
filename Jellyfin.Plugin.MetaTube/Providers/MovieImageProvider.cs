@@ -36,12 +36,12 @@ public class MovieImageProvider : BaseProvider, IRemoteImageProvider, IHasOrder
         if (string.IsNullOrWhiteSpace(pid.Id) || string.IsNullOrWhiteSpace(pid.Provider))
             return Enumerable.Empty<RemoteImageInfo>();
 
-        var badge = Plugin.Instance.Configuration.EnableBadges &&
-                    (item.Genres?.Contains(SubtitleMatcher.ChineseSubtitle, StringComparer.OrdinalIgnoreCase) == true ||
-                     SubtitleMatcher.HasChineseSubtitle(item))
-            ? (string.IsNullOrWhiteSpace(Plugin.Instance.Configuration.BadgeUrl)
-                ? "zimu.png"
-                : Plugin.Instance.Configuration.BadgeUrl)
+        var selection = SubtitleMatcher.GetBadgeSelection(
+            item,
+            Plugin.Instance.Configuration.BadgeUrl,
+            Plugin.Instance.Configuration.EnableVariantBadges);
+        var badge = Plugin.Instance.Configuration.EnableBadges && selection.ShouldApplyBadge
+            ? selection.Badge
             : default;
 
         var m = await ApiClient.GetMovieInfoAsync(pid.Provider, pid.Id, cancellationToken);

@@ -43,6 +43,32 @@ public sealed class SubtitleMatcherTests
     };
 
     [Theory]
+    [InlineData("ABC-123-U.mp4.strm", false, true, "u.png", false)]
+    [InlineData("ABC-123-UC.mp4.strm", false, true, "uc.png", true)]
+    [InlineData("ABC-123-C-UC.mp4.strm", false, true, "uc.png", true)]
+    [InlineData("ABC-123-U.mp4.strm", true, true, "uc.png", true)]
+    [InlineData("ABC-123-C.mp4.strm", false, true, "custom.png", true)]
+    [InlineData("ABC-123-U.mp4.strm", false, false, null, false)]
+    [InlineData("ABC-123-UC.mp4.strm", false, false, "custom.png", true)]
+    public void GetBadgeSelection_UsesVariantsWithoutChangingGenericBadgeBehavior(
+        string filename,
+        bool hasExternalChineseSubtitle,
+        bool enableVariants,
+        string expectedBadge,
+        bool expectedChineseSubtitle)
+    {
+        var selection = SubtitleMatcher.GetBadgeSelection(
+            filename,
+            hasExternalChineseSubtitle,
+            "custom.png",
+            enableVariants);
+
+        Assert.Equal(expectedBadge, selection.Badge);
+        Assert.Equal(expectedChineseSubtitle, selection.HasChineseSubtitle);
+        Assert.Equal(expectedBadge != null, selection.ShouldApplyBadge);
+    }
+
+    [Theory]
     [InlineData(BadgedUrl, true)]
     [InlineData(UnbadgedUrl, false)]
     [InlineData("https://example.com/v1/images/primary/JavDB/DE6Xa?badge=zimu.png", false)]

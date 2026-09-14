@@ -76,6 +76,12 @@ public class PluginConfiguration : BasePluginConfiguration
     public bool EnableBadges { get; set; } = false;
 
 #if __EMBY__
+    [DisplayName("Enable U/UC badge variants")]
+    [Description("Use the built-in uncensored (U) and uncensored-with-Chinese-subtitles (UC) badges when filename markers are present.")]
+#endif
+    public bool EnableVariantBadges { get; set; } = false;
+
+#if __EMBY__
     [DisplayName("Badge url")]
     [Description("Custom badge url, PNG format is recommended. (default: zimu.png)")]
 #endif

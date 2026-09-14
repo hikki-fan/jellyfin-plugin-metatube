@@ -103,7 +103,11 @@ public class OrganizeMetadataTask : IScheduledTask
                 progress?.Report((double)idx / items.Count * 100);
 
                 var pid = item.GetPid(Plugin.ProviderId);
-                var hasSubtitle = SubtitleMatcher.HasChineseSubtitle(item);
+                var badgeSelection = SubtitleMatcher.GetBadgeSelection(
+                    item,
+                    Plugin.Instance.Configuration.BadgeUrl,
+                    Plugin.Instance.Configuration.EnableVariantBadges);
+                var hasSubtitle = badgeSelection.HasChineseSubtitle;
                 var genres = item.Genres?.ToList() ?? new List<string>();
 
                 // 1. Reconcile ChineseSubtitle genre independently (case-insensitive).
@@ -131,22 +135,19 @@ public class OrganizeMetadataTask : IScheduledTask
                         var currentImagePath = item.GetImageInfo(ImageType.Primary, 0)?.Path;
                         var existingState = stateStore.GetState(itemId);
                         var badgesEnabled = Plugin.Instance.Configuration.EnableBadges;
-                        var currentHash = existingState != null || (badgesEnabled && hasSubtitle)
+                        var currentHash = existingState != null || (badgesEnabled && badgeSelection.ShouldApplyBadge)
                             ? BadgeStateMachine.ComputeFileHashSafely(currentImagePath)
                             : null;
-                        var badge = string.IsNullOrWhiteSpace(Plugin.Instance.Configuration.BadgeUrl)
-                            ? "zimu.png"
-                            : Plugin.Instance.Configuration.BadgeUrl;
 
                         var evalCtx = new BadgeReconciliationContext
                         {
                             ExpectedBadgedUrl = ApiClient.GetPrimaryImageApiUrl(
-                                pid.Provider, pid.Id, pid.Position ?? -1, badge),
+                                pid.Provider, pid.Id, pid.Position ?? -1, badgeSelection.Badge),
                             ExpectedUnbadgedUrl = ApiClient.GetPrimaryImageApiUrl(
                                 pid.Provider, pid.Id, pid.Position ?? -1, string.Empty),
                             CurrentImagePath = currentImagePath,
                             CurrentImageHash = currentHash,
-                            HasSubtitle = hasSubtitle,
+                            HasSubtitle = badgeSelection.ShouldApplyBadge,
                             EnableBadges = badgesEnabled,
                             ExistingState = existingState
                         };
@@ -183,22 +184,19 @@ public class OrganizeMetadataTask : IScheduledTask
                         var currentThumbPath = item.GetImageInfo(ImageType.Thumb, 0)?.Path;
                         var existingThumbState = thumbStateStore.GetState(itemId);
                         var badgesEnabled = Plugin.Instance.Configuration.EnableBadges;
-                        var currentThumbHash = existingThumbState != null || (badgesEnabled && hasSubtitle)
+                        var currentThumbHash = existingThumbState != null || (badgesEnabled && badgeSelection.ShouldApplyBadge)
                             ? BadgeStateMachine.ComputeFileHashSafely(currentThumbPath)
                             : null;
-                        var badge = string.IsNullOrWhiteSpace(Plugin.Instance.Configuration.BadgeUrl)
-                            ? "zimu.png"
-                            : Plugin.Instance.Configuration.BadgeUrl;
 
                         var thumbEvalCtx = new BadgeReconciliationContext
                         {
                             ExpectedBadgedUrl = ApiClient.GetThumbImageApiUrl(
-                                pid.Provider, pid.Id, badge: badge),
+                                pid.Provider, pid.Id, badge: badgeSelection.Badge),
                             ExpectedUnbadgedUrl = ApiClient.GetThumbImageApiUrl(
                                 pid.Provider, pid.Id, badge: string.Empty),
                             CurrentImagePath = currentThumbPath,
                             CurrentImageHash = currentThumbHash,
-                            HasSubtitle = hasSubtitle,
+                            HasSubtitle = badgeSelection.ShouldApplyBadge,
                             EnableBadges = badgesEnabled,
                             ExistingState = existingThumbState
                         };
@@ -224,7 +222,7 @@ public class OrganizeMetadataTask : IScheduledTask
                                         ExpectedUnbadgedUrl = thumbEvalCtx.ExpectedUnbadgedUrl,
                                         CurrentImagePath = localizedThumbPath,
                                         CurrentImageHash = BadgeStateMachine.ComputeFileHashSafely(localizedThumbPath),
-                                        HasSubtitle = hasSubtitle,
+                                        HasSubtitle = badgeSelection.ShouldApplyBadge,
                                         EnableBadges = badgesEnabled,
                                         ExistingState = thumbBadgeResult.NewState
                                     });
