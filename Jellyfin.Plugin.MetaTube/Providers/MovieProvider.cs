@@ -308,7 +308,7 @@ public class MovieProvider : BaseProvider, IRemoteMetadataProvider<Movie, MovieI
     private static bool TryRestoreJavNumber(string name, int? year, out string restoredName)
     {
         restoredName = string.Empty;
-        if (string.IsNullOrWhiteSpace(name) || year is < 1800 or > 2099)
+        if (string.IsNullOrWhiteSpace(name) || year is null || year is < 1800 or > 2099)
             return false;
 
         // Only restore compact identifier-like names. Ordinary movie titles containing
