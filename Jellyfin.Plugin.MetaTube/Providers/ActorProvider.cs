@@ -26,28 +26,14 @@ public class ActorProvider : BaseProvider, IRemoteMetadataProvider<Person, Perso
         CancellationToken cancellationToken)
     {
         var pid = info.GetPid(Plugin.ProviderId);
-        if (pid.Provider != "JavDBActor" && !string.IsNullOrWhiteSpace(info.Name))
-        {
-            try
-            {
-                var candidates = await ApiClient.SearchActorAsync(info.Name, "JavDBActor", false, cancellationToken);
-                var canonical = ActorIdentitySelection.UniqueJavDb(info.Name, candidates);
-                if (canonical != null)
-                {
-                    pid.Provider = canonical.Provider;
-                    pid.Id = canonical.Id;
-                }
-            }
-            catch (OperationCanceledException) { throw; }
-            catch (Exception error)
-            {
-                Logger.Warn("JavDB actor identity lookup failed; retaining existing identity: {0}", error.GetType().Name);
-            }
-        }
         if (string.IsNullOrWhiteSpace(pid.Id) || string.IsNullOrWhiteSpace(pid.Provider))
         {
-            var firstResult = (await GetSearchResults(info, cancellationToken)).FirstOrDefault();
-            if (firstResult != null) pid = firstResult.GetPid(Plugin.ProviderId);
+            if (string.IsNullOrWhiteSpace(info.Name)) return new MetadataResult<Person>();
+            var candidates = await ApiClient.SearchActorAsync(info.Name, cancellationToken);
+            var fallback = ActorIdentitySelection.UniqueNameFallback(info.Name, candidates);
+            if (fallback == null) return new MetadataResult<Person>();
+            pid.Provider = fallback.Provider;
+            pid.Id = fallback.Id;
         }
 
         Logger.Info("Get actor info: {0}", pid.ToString());

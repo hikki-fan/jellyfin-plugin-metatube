@@ -333,8 +333,8 @@ public class MovieProvider : BaseProvider, IRemoteMetadataProvider<Movie, MovieI
                 return;
             }
 
-            // Identity must not depend on which avatar provider returns first.
-            var firstResult = ActorIdentitySelection.UniqueJavDb(actor.Name, results) ?? results.First();
+            var firstResult = ActorIdentitySelection.UniqueNameFallback(actor.Name, results);
+            if (firstResult == null) return;
             actor.SetPid(Name, firstResult.Provider, firstResult.Id);
             if (firstResult.Images?.Any() == true)
             {
@@ -343,12 +343,14 @@ public class MovieProvider : BaseProvider, IRemoteMetadataProvider<Movie, MovieI
             }
 
             // Use the Gfriends to update the actor profile image, if any.
-            foreach (var result in results.Where(result => result.Provider == Gfriends && result.Images?.Any() == true))
+            foreach (var result in results.Where(result => result.Provider == Gfriends
+                         && result.Id == firstResult.Id && result.Images?.Any() == true))
             {
                 actor.ImageUrl = ApiClient.GetPrimaryImageApiUrl(
                     result.Provider, result.Id, result.Images.First(), 0.5, true);
             }
         }
+        catch (OperationCanceledException) { throw; }
         catch (Exception e)
         {
             Logger.Error("Get actor image error: {0} ({1})", actor.Name, e.Message);
