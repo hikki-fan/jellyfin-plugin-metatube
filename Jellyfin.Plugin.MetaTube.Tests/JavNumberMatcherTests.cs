@@ -123,6 +123,18 @@ public sealed class JavNumberMatcherTests
         Assert.Null(selected);
     }
 
+    [Theory]
+    [InlineData("Tushy.26.11.29", "tushy.20.11.29", "Tushy.2026.11.29")]
+    [InlineData("Wifey.26.11.28-C.mp4.strm", "Wifey.2025.12.13", "Wifey.2026.11.28")]
+    [InlineData("Tushy.2026.11.29", "Other.26.11.29", "Tushy.26.11.29")]
+    [InlineData("Studio.70.01.01", "Studio.2070.01.01", "Studio.1970.01.01")]
+    [InlineData("Studio.69.01.01", "Studio.1969.01.01", "Studio.2069.01.01")]
+    public void WesternYearAliases_SelectOnlySameStudioAndDate(string query, string wrong, string right)
+    {
+        Assert.Null(JavNumberMatcher.SelectMetadataResult(query, new[] { wrong }, value => value));
+        Assert.Equal(right, JavNumberMatcher.SelectMetadataResult(query, new[] { wrong, right }, value => value));
+    }
+
     [Fact]
     public void SelectMetadataResult_NonWestern_ExactMatchAbsent_PreservesFirstFuzzyResult()
     {

@@ -9,7 +9,7 @@ internal static class JavNumberMatcher
         { ".strm", ".mp4", ".mkv", ".avi", ".rmvb", ".wmv", ".mov", ".ts", ".m2ts" };
 
     private static readonly Regex WesternSceneRegex = new(
-        @"^([A-Za-z0-9]*[A-Za-z][A-Za-z0-9]*(?:[-_][A-Za-z0-9]+)*)\.(\d{2})\.(0[1-9]|1[0-2])\.(0[1-9]|[12]\d|3[01])(?:[-_](?:c|uc))?$",
+        @"^([A-Za-z0-9]*[A-Za-z][A-Za-z0-9]*(?:[-_][A-Za-z0-9]+)*)\.((?:19|20)?[0-9]{2})\.(0[1-9]|1[0-2])\.(0[1-9]|[12]\d|3[01])(?:[-_](?:c|uc))?$",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
     public static List<T> ExactMatchesFirst<T>(
@@ -74,7 +74,11 @@ internal static class JavNumberMatcher
         var westernMatch = WesternSceneRegex.Match(StripMediaExtensions(trimmed));
         if (westernMatch.Success)
         {
-            return $"{westernMatch.Groups[1].Value.ToUpperInvariant()}.{westernMatch.Groups[2].Value}.{westernMatch.Groups[3].Value}.{westernMatch.Groups[4].Value}";
+            // 与 MetaTube 服务端约定一致：70–99 属于上世纪，00–69 属于本世纪。
+            var year = westernMatch.Groups[2].Value;
+            if (year.Length == 2)
+                year = (year[0] >= '7' ? "19" : "20") + year;
+            return $"{westernMatch.Groups[1].Value.ToUpperInvariant()}.{year}.{westernMatch.Groups[3].Value}.{westernMatch.Groups[4].Value}";
         }
 
         var normalized = new StringBuilder(trimmed.Length);
