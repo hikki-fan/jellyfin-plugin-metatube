@@ -6,63 +6,211 @@ namespace Jellyfin.Plugin.MetaTube.Tests;
 
 public class ActorIdentitySelectionTests
 {
+    private static ActorSearchResult Actor(string provider, string id, string name = "Actor") =>
+        new() { Provider = provider, Id = id, Name = name };
+
     [Fact]
-    public void DoesNotInferJavDbIdentityFromAUniqueNameSearch()
+    public void UniqueJavDbCandidateIsSelectedByExactName()
     {
-        var actor = new ActorSearchResult { Provider = "JavDBActor", Id = "ARE0", Name = "西宮このみ" };
-        Assert.Null(ActorIdentitySelection.UniqueNameFallback(actor.Name, new[] { actor }));
+        var actor = Actor("JavDBActor", "ARE0", "西宮このみ");
+        Assert.Same(actor, ActorIdentitySelection.UniqueNameFallback(actor.Name, new[] { actor }));
     }
 
     [Fact]
-    public void RejectsAmbiguousIdsAndNames()
+    public void JavDbOutranksGfriendsAndOtherRegardlessOfOrder()
     {
-        var first = new ActorSearchResult { Provider = "Gfriends", Id = "A", Name = "Actor" };
-        var second = new ActorSearchResult { Provider = "Gfriends", Id = "B", Name = "Actor" };
-        Assert.Null(ActorIdentitySelection.UniqueNameFallback("Actor", new[] { first, second }));
-        Assert.Null(ActorIdentitySelection.UniqueNameFallback("Another Actor", new[] { first }));
-        Assert.Same(first, ActorIdentitySelection.UniqueNameFallback(" Actor ", new[] { first, first }));
+        var javDb = Actor("JavDBActor", "bYka", "早坂愛梨");
+        var avatar = Actor("Gfriends", "avatar", "早坂愛梨");
+        var other = Actor("Other", "other", "早坂愛梨");
+
+        Assert.Same(javDb, ActorIdentitySelection.UniqueNameFallback(javDb.Name, new[] { javDb, avatar, other }));
+        Assert.Same(javDb, ActorIdentitySelection.UniqueNameFallback(javDb.Name, new[] { other, avatar, javDb }));
+        Assert.Same(javDb, ActorIdentitySelection.UniqueNameFallback(javDb.Name, new[] { avatar, javDb }));
+        Assert.Same(javDb, ActorIdentitySelection.UniqueNameFallback(javDb.Name, new[] { javDb, other }));
     }
 
     [Fact]
-    public void WrongUniqueJavDbHitCannotOverrideTheAvatarFallback()
+    public void MultipleDistinctJavDbIdsAreAmbiguousAndDoNotDegradeToLowerTiers()
     {
-        var wrong = new ActorSearchResult { Provider = "JavDBActor", Id = "bYka", Name = "早坂愛梨" };
-        var avatar = new ActorSearchResult { Provider = "Gfriends", Id = "avatar", Name = wrong.Name };
-        Assert.Same(avatar, ActorIdentitySelection.UniqueNameFallback(wrong.Name, new[] { wrong, avatar }));
-    }
+        var censored = Actor("JavDBActor", "R2Vg", "波多野結衣");
+        var uncensored = Actor("JavDBActor", "mdRn", "波多野結衣");
+        var avatar = Actor("Gfriends", "avatar", censored.Name);
+        var other = Actor("Other", "other", censored.Name);
 
-    [Fact]
-    public void NeitherCensoredNorUncensoredJavDbIdIsSelectedByName()
-    {
-        var censored = new ActorSearchResult { Provider = "JavDBActor", Id = "R2Vg", Name = "波多野結衣" };
-        var uncensored = new ActorSearchResult { Provider = "JavDBActor", Id = "mdRn", Name = censored.Name };
         Assert.Null(ActorIdentitySelection.UniqueNameFallback(censored.Name, new[] { censored, uncensored }));
+        Assert.Null(ActorIdentitySelection.UniqueNameFallback(uncensored.Name, new[] { uncensored, censored }));
+        Assert.Null(ActorIdentitySelection.UniqueNameFallback(censored.Name, new[] { censored, uncensored, avatar, other }));
     }
 
     [Fact]
-    public void FallbackPreferenceDoesNotDependOnSearchOrder()
+    public void JavDbIdsThatDifferOnlyByCaseStayDistinct()
     {
-        var other = new ActorSearchResult { Provider = "Other", Id = "A", Name = "Actor" };
-        var avatar = new ActorSearchResult { Provider = "Gfriends", Id = "B", Name = "Actor" };
-        Assert.Same(avatar, ActorIdentitySelection.UniqueNameFallback("Actor", new[] { other, avatar }));
-        Assert.Same(avatar, ActorIdentitySelection.UniqueNameFallback("Actor", new[] { avatar, other }));
+        var lower = Actor("JavDBActor", "aaa0", "Actor");
+        var upper = Actor("JavDBActor", "AAA0", "Actor");
+        Assert.Null(ActorIdentitySelection.UniqueNameFallback("Actor", new[] { lower, upper }));
+        Assert.Null(ActorIdentitySelection.UniqueNameFallback("Actor", new[] { upper, lower }));
     }
 
     [Fact]
-    public void MissingAndAmbiguousFallbackIdentitiesRemainUnresolved()
+    public void RepeatedSameIdentityCollapses()
     {
-        var first = new ActorSearchResult { Provider = "Other", Id = "same", Name = "Actor" };
-        var second = new ActorSearchResult { Provider = "Another", Id = "same", Name = "Actor" };
-        Assert.Null(ActorIdentitySelection.UniqueNameFallback("Actor", new[] { first, second }));
-        Assert.Null(ActorIdentitySelection.UniqueNameFallback("Actor", new[] { new ActorSearchResult { Provider = "Gfriends", Id = "", Name = "Actor" } }));
+        var first = Actor("JavDBActor", "ARE0", "Actor");
+        var duplicate = Actor("JavDBActor", "ARE0", " Actor ");
+        Assert.Same(first, ActorIdentitySelection.UniqueNameFallback("Actor", new[] { first, duplicate, first }));
     }
 
     [Theory]
     [InlineData("JavDBActor")]
     [InlineData("javdbactor")]
     [InlineData("JAVDBACTOR")]
-    public void JavDbNamespaceIsNeverANameOnlyFallback(string provider)
+    public void JavDbNamespaceIdentityIsDeduplicatedCaseInsensitively(string provider)
     {
-        Assert.Null(ActorIdentitySelection.UniqueNameFallback("Actor", new[] { new ActorSearchResult { Provider = provider, Id = "one", Name = "Actor" } }));
+        var canonical = Actor("JavDBActor", "ARE0", "Actor");
+        var variant = Actor(provider, "ARE0", "Actor");
+        var avatar = Actor("Gfriends", "avatar", "Actor");
+        // Same identity: no canonical object is required, the first entry represents it.
+        Assert.Same(canonical, ActorIdentitySelection.UniqueNameFallback("Actor", new[] { avatar, canonical, variant }));
+        Assert.Same(variant, ActorIdentitySelection.UniqueNameFallback("Actor", new[] { variant, canonical }));
+    }
+
+    [Theory]
+    [InlineData("Gfriends")]
+    [InlineData("GFRIENDS")]
+    public void FallbackProviderNamespaceIsDeduplicatedCaseInsensitively(string provider)
+    {
+        var first = Actor("Gfriends", "avatar", "Actor");
+        var duplicate = Actor(provider, "avatar", "Actor");
+        Assert.Same(first, ActorIdentitySelection.UniqueNameFallback("Actor", new[] { first, duplicate }));
+    }
+
+    [Fact]
+    public void GfriendsIsPreferredOverOtherWhenNoJavDbCandidateExists()
+    {
+        var other = Actor("Other", "A");
+        var avatar = Actor("Gfriends", "B");
+        Assert.Same(avatar, ActorIdentitySelection.UniqueNameFallback("Actor", new[] { other, avatar }));
+        Assert.Same(avatar, ActorIdentitySelection.UniqueNameFallback("Actor", new[] { avatar, other }));
+    }
+
+    [Fact]
+    public void AmbiguousGfriendsIsNotMaskedByOtherProviders()
+    {
+        var first = Actor("Gfriends", "A");
+        var second = Actor("Gfriends", "B");
+        var other = Actor("Other", "C");
+        Assert.Null(ActorIdentitySelection.UniqueNameFallback("Actor", new[] { first, second, other }));
+    }
+
+    [Fact]
+    public void RejectsAmbiguousIdsAndNames()
+    {
+        var first = Actor("Gfriends", "A");
+        var second = Actor("Gfriends", "B");
+        Assert.Null(ActorIdentitySelection.UniqueNameFallback("Actor", new[] { first, second }));
+        Assert.Null(ActorIdentitySelection.UniqueNameFallback("Another Actor", new[] { first }));
+        Assert.Same(first, ActorIdentitySelection.UniqueNameFallback(" Actor ", new[] { first, first }));
+    }
+
+    [Fact]
+    public void NamesRequireExactNormalizedMatch()
+    {
+        var actor = Actor("JavDBActor", "ARE0", "西宮このみ");
+        Assert.Null(ActorIdentitySelection.UniqueNameFallback("西宮このみ子", new[] { actor }));
+        Assert.Same(actor, ActorIdentitySelection.UniqueNameFallback(" 西宮このみ ", new[] { actor }));
+    }
+
+    [Theory]
+    [InlineData("other")]
+    [InlineData("other actor")]
+    public void FuzzyNamesAreNotMatched(string query)
+    {
+        var actor = Actor("JavDBActor", "ARE0", "Actor");
+        Assert.Null(ActorIdentitySelection.UniqueNameFallback(query, new[] { actor }));
+    }
+
+    [Fact]
+    public void NamesAreNormalizedBeforeComparison()
+    {
+        var unicode = Actor("JavDBActor", "ARE0", "\u00c9lise");
+        var ascii = Actor("Gfriends", "avatar", "Elise");
+        // Existing normalization must keep working for Unicode names: the NFC name is
+        // never fuzzy-matched against its ASCII form, so only the exact candidate wins.
+        Assert.Same(unicode, ActorIdentitySelection.UniqueNameFallback("\u00c9lise", new[] { unicode, ascii }));
+        Assert.Same(ascii, ActorIdentitySelection.UniqueNameFallback("Elise", new[] { unicode, ascii }));
+    }
+
+    [Fact]
+    public void CombiningMarkNamesCollapseToTheSameIdentity()
+    {
+        // U+00C9 versus U+0045 + U+0301: NFKC maps both to the same composed form,
+        // so the two candidates are one identity and collapse regardless of order.
+        const string composed = "\u00C9lise";
+        const string decomposed = "E\u0301lise";
+        var first = Actor("JavDBActor", "ARE0", composed);
+        var second = Actor("JavDBActor", "ARE0", decomposed);
+        Assert.Same(first, ActorIdentitySelection.UniqueNameFallback(composed, new[] { first, second }));
+        Assert.Same(second, ActorIdentitySelection.UniqueNameFallback(decomposed, new[] { second, first }));
+        Assert.Same(first, ActorIdentitySelection.UniqueNameFallback(composed, new[] { first }));
+        Assert.Same(first, ActorIdentitySelection.UniqueNameFallback(decomposed, new[] { first }));
+    }
+
+    [Theory]
+    [InlineData("GFRIENDS")]
+    [InlineData("gFrieNds")]
+    public void GfriendsProviderCaseIsInsensitiveButActorIdIsCaseSensitive(string provider)
+    {
+        var lower = Actor("Gfriends", "actor", "Actor");
+        var upper = Actor(provider, "ACTOR", "Actor");
+
+        // Same provider namespace (case-insensitive), different ids (case-sensitive).
+        Assert.Null(ActorIdentitySelection.UniqueNameFallback("Actor", new[] { lower, upper }));
+        Assert.Null(ActorIdentitySelection.UniqueNameFallback("Actor", new[] { upper, lower }));
+
+        // Same provider namespace and same id: one identity, first entry wins.
+        var duplicate = Actor(provider, "actor", "Actor");
+        Assert.Same(lower, ActorIdentitySelection.UniqueNameFallback("Actor", new[] { lower, duplicate }));
+        Assert.Same(duplicate, ActorIdentitySelection.UniqueNameFallback("Actor", new[] { duplicate, lower }));
+    }
+
+    [Fact]
+    public void MissingAndAmbiguousFallbackIdentitiesRemainUnresolved()
+    {
+        var first = Actor("Other", "same");
+        var second = Actor("Another", "same");
+        Assert.Null(ActorIdentitySelection.UniqueNameFallback("Actor", new[] { first, second }));
+    }
+
+    [Fact]
+    public void InvalidCandidatesAreFilteredOut()
+    {
+        var valid = Actor("Other", "valid");
+        var results = new[]
+        {
+            null,
+            new ActorSearchResult { Provider = "", Id = "x", Name = "Actor" },
+            new ActorSearchResult { Provider = " ", Id = "y", Name = "Actor" },
+            new ActorSearchResult { Provider = "JavDBActor", Id = "", Name = "Actor" },
+            new ActorSearchResult { Provider = "JavDBActor", Id = " ", Name = "Actor" },
+            new ActorSearchResult { Provider = "JavDBActor", Id = "Z", Name = "" },
+            new ActorSearchResult { Provider = "JavDBActor", Id = "Z", Name = " " },
+            valid
+        };
+        Assert.Same(valid, ActorIdentitySelection.UniqueNameFallback("Actor", results));
+    }
+
+    [Fact]
+    public void InvalidJavDbCandidatesDoNotBlockValidFallback()
+    {
+        var invalidJavDb = new ActorSearchResult { Provider = "JavDBActor", Id = "", Name = "Actor" };
+        var avatar = Actor("Gfriends", "avatar");
+        Assert.Same(avatar, ActorIdentitySelection.UniqueNameFallback("Actor", new[] { invalidJavDb, avatar }));
+    }
+
+    [Fact]
+    public void EmptyInputsReturnNull()
+    {
+        Assert.Null(ActorIdentitySelection.UniqueNameFallback(" ", new[] { Actor("JavDBActor", "ARE0") }));
+        Assert.Null(ActorIdentitySelection.UniqueNameFallback("Actor", null));
+        Assert.Null(ActorIdentitySelection.UniqueNameFallback("Actor", Array.Empty<ActorSearchResult>()));
     }
 }
