@@ -26,11 +26,12 @@ def get_jellyfin_version(csproj: str) -> str:
 
 
 def generate(filename, version, csproj) -> dict:
+    repository = os.environ.get('GITHUB_REPOSITORY', 'metatube-community/jellyfin-plugin-metatube')
     return {
         'checksum': md5sum(filename),
         'changelog': 'Auto Released by Actions',
         'targetAbi': f'{get_jellyfin_version(csproj)}.0',
-        'sourceUrl': 'https://github.com/metatube-community/jellyfin-plugin-metatube/releases/download/'
+        'sourceUrl': f'https://github.com/{repository}/releases/download/'
                      f'v{version}/Jellyfin.MetaTube@v{version}.zip',
         'timestamp': datetime.now().strftime('%Y-%m-%dT%H:%M:%SZ'),
         'version': version
