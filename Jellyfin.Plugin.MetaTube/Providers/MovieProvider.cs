@@ -11,6 +11,7 @@ using MediaBrowser.Controller.Providers;
 using MediaBrowser.Model.Providers;
 using MovieInfo = MediaBrowser.Controller.Providers.MovieInfo;
 #if __EMBY__
+using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Logging;
 using MediaBrowser.Model.Configuration;
 using MediaBrowser.Model.Entities;
@@ -23,7 +24,8 @@ using Microsoft.Extensions.Logging;
 namespace Jellyfin.Plugin.MetaTube.Providers;
 
 #if __EMBY__
-public class MovieProvider : BaseProvider, IRemoteMetadataProvider<Movie, MovieInfo>, IHasOrder, IHasMetadataFeatures
+public class MovieProvider : BaseProvider, IRemoteMetadataProvider<Movie, MovieInfo>,
+    IRemoteMetadataProviderWithOptions<Movie, MovieInfo>, ICustomMetadataProvider<Movie>, IHasOrder, IHasMetadataFeatures
 #else
 public class MovieProvider : BaseProvider, IRemoteMetadataProvider<Movie, MovieInfo>, IHasOrder
 #endif
@@ -45,7 +47,37 @@ public class MovieProvider : BaseProvider, IRemoteMetadataProvider<Movie, MovieI
     {
     }
 
-    public async Task<MetadataResult<Movie>> GetMetadata(MovieInfo info,
+    public Task<MetadataResult<Movie>> GetMetadata(MovieInfo info, CancellationToken cancellationToken)
+        => GetMetadata(info, null, cancellationToken);
+
+#if __EMBY__
+    Task<MetadataResult<Movie>> IRemoteMetadataProviderWithOptions<Movie, MovieInfo>.GetMetadata(
+        RemoteMetadataFetchOptions<MovieInfo> options, CancellationToken cancellationToken)
+        => GetMetadata(options.SearchInfo, options.DirectoryService, cancellationToken);
+
+    // Emby runs custom providers after merging local and remote metadata. A nonempty
+    // filename saved on a failed lookup otherwise wins over the newly fetched title.
+    public Task<ItemUpdateType> FetchAsync(MetadataResult<Movie> itemResult, MetadataRefreshOptions options,
+        LibraryOptions libraryOptions, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var item = itemResult.Item;
+        if (item == null || string.IsNullOrEmpty(item.Path) || options.DirectoryService == null ||
+            !options.DirectoryService.TryGetFromCache(TitleCacheKey(item.Path), out MovieTitle title) ||
+            item.IsLocked || item.LockedFields?.Contains(MetadataFields.Name) == true ||
+            Configuration.EnableTemplate ||
+            !title.CanReplace(item.Name, item.Path, item.GetProviderId(Plugin.ProviderId), item.OriginalTitle))
+            return Task.FromResult(default(ItemUpdateType));
+
+        Logger.Info("Restoring MetaTube title after metadata merge for {0}", item.Name);
+        item.Name = title.Name;
+        return Task.FromResult(ItemUpdateType.MetadataDownload);
+    }
+
+    private static string TitleCacheKey(string path) => "MetaTube.MovieTitle:" + path;
+#endif
+
+    private async Task<MetadataResult<Movie>> GetMetadata(MovieInfo info, IDirectoryService directoryService,
         CancellationToken cancellationToken)
     {
         var pid = info.GetPid(Plugin.ProviderId);
@@ -101,11 +133,16 @@ public class MovieProvider : BaseProvider, IRemoteMetadataProvider<Movie, MovieI
                           Array.Empty<string>();
 
         // Build parameters.
+        var displayNumber = m.Number;
+#if __EMBY__
+        if (!Configuration.EnableTemplate)
+            displayNumber = MovieTitle.DisplayNumber(info.Name, info.Path, m.Number);
+#endif
         var parameters = new Dictionary<string, string>
         {
             { @"{provider}", m.Provider },
             { @"{id}", m.Id },
-            { @"{number}", m.Number },
+            { @"{number}", displayNumber },
             { @"{title}", m.Title },
             { @"{series}", m.Series },
             { @"{maker}", m.Maker },
@@ -205,6 +242,17 @@ public class MovieProvider : BaseProvider, IRemoteMetadataProvider<Movie, MovieI
             result.AddPerson(actor);
         }
 
+#if __EMBY__
+        if (directoryService != null && !Configuration.EnableTemplate && !string.IsNullOrEmpty(info.Path) &&
+            string.Equals(pid.Provider, m.Provider, StringComparison.OrdinalIgnoreCase) && pid.Id == m.Id &&
+            !string.IsNullOrWhiteSpace(originalTitle) && !string.IsNullOrWhiteSpace(m.Title))
+        {
+            // Keep only this scan's rendered title, without repeating the lookup or translation.
+            var title = new MovieTitle(m.Number, result.Item.GetProviderId(Plugin.ProviderId),
+                originalTitle, result.Item.Name);
+            directoryService.AddOrUpdateCache(TitleCacheKey(info.Path), title);
+        }
+#endif
         return result;
     }
 
@@ -425,6 +473,7 @@ public class MovieProvider : BaseProvider, IRemoteMetadataProvider<Movie, MovieI
             Logger.Info("Translate movie info language: {0} => {1}", m.Number, language);
             await TranslationHelper.TranslateAsync(m, language, cancellationToken);
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (Exception e)
         {
             Logger.Error("Translate error: {0}", e.Message);

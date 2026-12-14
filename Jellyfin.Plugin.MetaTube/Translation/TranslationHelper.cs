@@ -73,7 +73,7 @@ public static class TranslationHelper
                     .ConfigureAwait(false)).TranslatedText;
             }
 
-            return await RetryAsync(TranslateWithDelay, 5);
+            return await RetryAsync(TranslateWithDelay, 5, cancellationToken);
         }
         finally
         {
@@ -87,13 +87,17 @@ public static class TranslationHelper
             throw new ArgumentException($"language not allowed: {to}");
 
         if (Configuration.TranslationMode.HasFlag(TranslationMode.Title) && !string.IsNullOrWhiteSpace(m.Title))
-            m.Title = await TranslateAsync(m.Title, AutoLanguageCode, to, cancellationToken);
+        {
+            var translatedTitle = await TranslateAsync(m.Title, AutoLanguageCode, to, cancellationToken);
+            if (!string.IsNullOrWhiteSpace(translatedTitle))
+                m.Title = translatedTitle;
+        }
 
         if (Configuration.TranslationMode.HasFlag(TranslationMode.Summary) && !string.IsNullOrWhiteSpace(m.Summary))
             m.Summary = await TranslateAsync(m.Summary, AutoLanguageCode, to, cancellationToken);
     }
 
-    private static async Task<T> RetryAsync<T>(Func<Task<T>> func, int retryCount)
+    private static async Task<T> RetryAsync<T>(Func<Task<T>> func, int retryCount, CancellationToken cancellationToken)
     {
         while (true)
         {
@@ -101,7 +105,7 @@ public static class TranslationHelper
             {
                 return await func();
             }
-            catch when (--retryCount > 0)
+            catch when (!cancellationToken.IsCancellationRequested && --retryCount > 0)
             {
             }
         }
