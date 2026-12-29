@@ -94,6 +94,12 @@ public class PluginConfiguration : BasePluginConfiguration
     public double PrimaryImageRatio { get; set; } = -1;
 
 #if __EMBY__
+    [DisplayName("Actor primary image ratio")]
+    [Description("Aspect ratio for actor primary images, set to 0 to keep original aspect ratio, or a negative value to use the default. (default: 0)")]
+#endif
+    public double ActorPrimaryImageRatio { get; set; } = 0;
+
+#if __EMBY__
     [DisplayName("Default image quality")]
     [Description("Default compression quality for JPEG images, set between 0 and 100. (default: 90)")]
     [MinValue(0)]

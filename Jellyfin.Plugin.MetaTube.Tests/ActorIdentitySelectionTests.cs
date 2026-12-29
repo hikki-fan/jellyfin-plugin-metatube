@@ -213,4 +213,82 @@ public class ActorIdentitySelectionTests
         Assert.Null(ActorIdentitySelection.UniqueNameFallback("Actor", null));
         Assert.Null(ActorIdentitySelection.UniqueNameFallback("Actor", Array.Empty<ActorSearchResult>()));
     }
+
+    [Fact]
+    public void ResolveMovieActorRef_MatchesUniqueCaseSensitiveIdentity()
+    {
+        var refs = new[]
+        {
+            new ActorRef { Provider = "JavDBActor", Id = "65v5Q", Name = "神木麗" }
+        };
+
+        var resolution = ActorIdentitySelection.ResolveMovieActorRef("神木麗", refs);
+
+        Assert.Equal(ActorRefMatchStatus.Matched, resolution.Status);
+        Assert.NotNull(resolution.Match);
+        Assert.Equal("JavDBActor", resolution.Match.Provider);
+        Assert.Equal("65v5Q", resolution.Match.Id);
+        Assert.Equal("神木麗", resolution.Match.Name);
+    }
+
+    [Fact]
+    public void ResolveMovieActorRef_DetectsCaseSensitiveIdConflict()
+    {
+        var refs = new[]
+        {
+            new ActorRef { Provider = "JavDBActor", Id = "65v5Q", Name = "神木麗" },
+            new ActorRef { Provider = "JavDBActor", Id = "65v5q", Name = "神木麗" }
+        };
+
+        var resolution = ActorIdentitySelection.ResolveMovieActorRef("神木麗", refs);
+
+        Assert.Equal(ActorRefMatchStatus.Conflict, resolution.Status);
+        Assert.Null(resolution.Match);
+    }
+
+    [Fact]
+    public void ResolveMovieActorRef_DetectsCrossProviderConflictForSameName()
+    {
+        var refs = new[]
+        {
+            new ActorRef { Provider = "JavDBActor", Id = "65v5Q", Name = "神木麗" },
+            new ActorRef { Provider = "AV-LEAGUE", Id = "1001", Name = "神木麗" }
+        };
+
+        var resolution = ActorIdentitySelection.ResolveMovieActorRef("神木麗", refs);
+
+        Assert.Equal(ActorRefMatchStatus.Conflict, resolution.Status);
+        Assert.Null(resolution.Match);
+    }
+
+    [Fact]
+    public void ResolveMovieActorRef_CollapsesDuplicateSameIdentityCaseInsensitiveProvider()
+    {
+        var refs = new[]
+        {
+            new ActorRef { Provider = "JavDBActor", Id = "65v5Q", Name = "神木麗" },
+            new ActorRef { Provider = "javdbactor", Id = "65v5Q", Name = " 神木麗 ", ImageUrl = "https://img.example/1.jpg" }
+        };
+
+        var resolution = ActorIdentitySelection.ResolveMovieActorRef("神木麗", refs);
+
+        Assert.Equal(ActorRefMatchStatus.Matched, resolution.Status);
+        Assert.Equal("JavDBActor", resolution.Match.Provider);
+        Assert.Equal("65v5Q", resolution.Match.Id);
+        Assert.Equal("https://img.example/1.jpg", resolution.Match.ImageUrl);
+    }
+
+    [Fact]
+    public void ResolveMovieActorRef_ReturnsMissingWhenAbsentOrInvalidOrNameDiffers()
+    {
+        Assert.Equal(ActorRefMatchStatus.Missing, ActorIdentitySelection.ResolveMovieActorRef("神木麗", null).Status);
+        Assert.Equal(ActorRefMatchStatus.Missing, ActorIdentitySelection.ResolveMovieActorRef("神木麗", Array.Empty<ActorRef>()).Status);
+
+        var refs = new[]
+        {
+            new ActorRef { Provider = "JavDBActor", Id = "", Name = "神木麗" },
+            new ActorRef { Provider = "JavDBActor", Id = "65v5Q", Name = "神木麗子" }
+        };
+        Assert.Equal(ActorRefMatchStatus.Missing, ActorIdentitySelection.ResolveMovieActorRef("神木麗", refs).Status);
+    }
 }

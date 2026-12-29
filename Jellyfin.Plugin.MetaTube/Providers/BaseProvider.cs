@@ -24,7 +24,7 @@ public abstract class BaseProvider
         Logger = logger;
     }
 
-    protected static PluginConfiguration Configuration => Plugin.Instance.Configuration;
+    protected static PluginConfiguration Configuration => ApiClient.Configuration;
 
     public virtual int Order => 1;
 
@@ -43,7 +43,6 @@ public abstract class BaseProvider
     public Task<HttpResponseMessage> GetImageResponse(string url, CancellationToken cancellationToken)
 #endif
     {
-        Logger.Debug("GetImageResponse for url: {0}", url);
         return ApiClient.GetImageResponse(url, cancellationToken);
     }
 }

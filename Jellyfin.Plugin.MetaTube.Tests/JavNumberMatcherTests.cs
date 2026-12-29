@@ -151,4 +151,54 @@ public sealed class JavNumberMatcherTests
         Assert.NotNull(selected);
         Assert.Equal("MGMJ-007", selected.Number);
     }
+
+    [Fact]
+    public void ExactMatchesFirst_PrefersExactJavDbOverOtherExactProviders()
+    {
+        var results = new[]
+        {
+            new { Provider = "FANZA", Number = "STARS-778" },
+            new { Provider = "MGS", Number = "STARS-778" },
+            new { Provider = "JavDB", Number = "STARS-778" }
+        };
+
+        var ordered = JavNumberMatcher.ExactMatchesFirst(
+            results, "STARS-778", r => r.Number, r => r.Provider, preferExactJavDb: true);
+
+        Assert.Equal(new[] { "JavDB", "FANZA", "MGS" }, ordered.Select(r => r.Provider));
+    }
+
+    [Fact]
+    public void ExactMatchesFirst_DoesNotPromoteFuzzyJavDbOverExactOtherProvider()
+    {
+        var results = new[]
+        {
+            new { Provider = "JavDB", Number = "STARS-779" },
+            new { Provider = "FANZA", Number = "STARS-778" }
+        };
+
+        var ordered = JavNumberMatcher.ExactMatchesFirst(
+            results, "STARS-778", r => r.Number, r => r.Provider, preferExactJavDb: true);
+
+        Assert.Equal(new[] { "FANZA", "JavDB" }, ordered.Select(r => r.Provider));
+    }
+
+    [Fact]
+    public void ExactMatchesFirst_PreservesOrderWhenJavDbAbsentOrDisabled()
+    {
+        var results = new[]
+        {
+            new { Provider = "FANZA", Number = "STARS-778" },
+            new { Provider = "MGS", Number = "STARS-778" },
+            new { Provider = "JavDB", Number = "STARS-778" }
+        };
+
+        var withoutJavDbPreference = JavNumberMatcher.ExactMatchesFirst(
+            results, "STARS-778", r => r.Number, r => r.Provider, preferExactJavDb: false);
+        Assert.Equal(new[] { "FANZA", "MGS", "JavDB" }, withoutJavDbPreference.Select(r => r.Provider));
+
+        var withoutJavDb = JavNumberMatcher.ExactMatchesFirst(
+            results.Take(2), "STARS-778", r => r.Number, r => r.Provider, preferExactJavDb: true);
+        Assert.Equal(new[] { "FANZA", "MGS" }, withoutJavDb.Select(r => r.Provider));
+    }
 }

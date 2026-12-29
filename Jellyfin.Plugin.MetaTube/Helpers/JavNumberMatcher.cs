@@ -17,14 +17,34 @@ internal static class JavNumberMatcher
         string query,
         Func<T, string> numberSelector)
     {
+        return ExactMatchesFirst(results, query, numberSelector, providerSelector: null, preferExactJavDb: false);
+    }
+
+    public static List<T> ExactMatchesFirst<T>(
+        IEnumerable<T> results,
+        string query,
+        Func<T, string> numberSelector,
+        Func<T, string> providerSelector,
+        bool preferExactJavDb)
+    {
         var list = results.ToList();
         var queryKey = Normalize(query);
         if (queryKey == null)
             return list;
 
         return list.OrderBy(result =>
-                string.Equals(Normalize(numberSelector(result)), queryKey, StringComparison.Ordinal) ? 0 : 1)
-            .ToList();
+        {
+            var isExact = string.Equals(Normalize(numberSelector(result)), queryKey, StringComparison.Ordinal);
+            if (!isExact)
+                return 2;
+
+            if (preferExactJavDb &&
+                providerSelector != null &&
+                string.Equals(providerSelector(result)?.Trim(), "JavDB", StringComparison.OrdinalIgnoreCase))
+                return 0;
+
+            return 1;
+        }).ToList();
     }
 
     public static bool IsWesternSceneNumber(string value)

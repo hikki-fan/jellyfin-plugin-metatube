@@ -1,7 +1,9 @@
 using System.Collections.Specialized;
+using System.Globalization;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Web;
+using Jellyfin.Plugin.MetaTube.Configuration;
 using Jellyfin.Plugin.MetaTube.Metadata;
 #if __EMBY__
 using MediaBrowser.Common.Net;
@@ -20,13 +22,34 @@ public static class ApiClient
     private const string BackdropImageApi = "/v1/images/backdrop";
     private const string TranslateApi = "/v1/translate";
 
+    private static readonly AsyncLocal<TestContext> CurrentTestContext = new();
+
+    internal static PluginConfiguration Configuration =>
+        CurrentTestContext.Value?.Configuration ?? Plugin.Instance.Configuration;
+
+    private static HttpClient ActiveHttpClient =>
+        CurrentTestContext.Value?.HttpClient ?? DefaultHttpClient;
+
+    private static string ActiveUserAgent =>
+        CurrentTestContext.Value != null
+            ? $"{Plugin.ProviderName}/test"
+            : DefaultUserAgent;
+
+    internal static IDisposable OverrideForTests(PluginConfiguration configuration, HttpMessageHandler handler = null)
+    {
+        var previous = CurrentTestContext.Value;
+        var ownedClient = handler != null ? new HttpClient(handler, disposeHandler: false) : null;
+        CurrentTestContext.Value = new TestContext(configuration, ownedClient);
+        return new TestContextScope(previous, ownedClient);
+    }
+
     private static string ComposeUrl(string path, NameValueCollection nv)
     {
         var query = HttpUtility.ParseQueryString(string.Empty);
         foreach (string key in nv) query.Add(key, nv.Get(key));
 
         // Build URL
-        var uriBuilder = new UriBuilder(Plugin.Instance.Configuration.Server)
+        var uriBuilder = new UriBuilder(Configuration.Server)
         {
             Path = path,
             Query = query.ToString() ?? string.Empty
@@ -35,17 +58,22 @@ public static class ApiClient
     }
 
     private static string ComposeImageApiUrl(string path, string provider, string id, string url = default,
-        double ratio = -1, double position = -1, bool auto = false, string badge = default)
+        double ratio = -1, double position = -1, bool auto = false, string badge = default,
+        string version = default)
     {
-        return ComposeUrl(Path.Combine(path, provider, id), new NameValueCollection
+        var nv = new NameValueCollection
         {
             { "url", url },
-            { "ratio", ratio.ToString("R") },
-            { "pos", position.ToString("R") },
+            { "ratio", ratio.ToString("R", CultureInfo.InvariantCulture) },
+            { "pos", position.ToString("R", CultureInfo.InvariantCulture) },
             { "auto", auto.ToString() },
             { "badge", badge },
-            { "quality", Plugin.Instance.Configuration.DefaultImageQuality.ToString() }
-        });
+            { "quality", Configuration.DefaultImageQuality.ToString(CultureInfo.InvariantCulture) }
+        };
+        if (!string.IsNullOrWhiteSpace(version))
+            nv.Add("v", version.Trim());
+
+        return ComposeUrl(Path.Combine(path, provider, id), nv);
     }
 
     private static string ComposeInfoApiUrl(string path, string provider, string id, bool lazy)
@@ -82,14 +110,97 @@ public static class ApiClient
     public static string GetPrimaryImageApiUrl(string provider, string id, double position = -1, string badge = default)
     {
         return ComposeImageApiUrl(PrimaryImageApi, provider, id,
-            ratio: Plugin.Instance.Configuration.PrimaryImageRatio, position: position, badge: badge);
+            ratio: Configuration.PrimaryImageRatio, position: position, badge: badge);
     }
 
     public static string GetPrimaryImageApiUrl(string provider, string id, string url, double position = -1,
         bool auto = false, string badge = default)
     {
         return ComposeImageApiUrl(PrimaryImageApi, provider, id, url,
-            Plugin.Instance.Configuration.PrimaryImageRatio, position, auto, badge);
+            Configuration.PrimaryImageRatio, position, auto, badge);
+    }
+
+    public static string GetActorPrimaryImageApiUrl(string provider, string id, string url, double position = 0.5,
+        bool auto = true, string badge = default, string version = default)
+    {
+        return GetActorPrimaryImageApiUrl(provider, id, url, Configuration.ActorPrimaryImageRatio,
+            position, auto, badge, version);
+    }
+
+    internal static string GetActorPrimaryImageApiUrl(string provider, string id, string url, double ratio,
+        double position = 0.5, bool auto = true, string badge = default, string version = default)
+    {
+        var effectiveAuto = ratio != 0 && auto;
+        return ComposeImageApiUrl(PrimaryImageApi, provider, id, url,
+            ratio, position, effectiveAuto, badge, version);
+    }
+
+    internal static string ResolveActorImageApiUrl(string provider, string id, string imageUrl,
+        double? ratioOverride = null, double position = 0.5, bool auto = true, string version = default)
+    {
+        if (string.IsNullOrWhiteSpace(imageUrl))
+            return null;
+
+        var trimmed = imageUrl.Trim();
+        var ratio = ratioOverride ?? Configuration.ActorPrimaryImageRatio;
+        var effectiveAuto = ratio != 0 && auto;
+
+        // If the backend already returned a MetaTube image proxy URL (relative or same-server),
+        // preserve its exact path and query/version parameters without double-wrapping it.
+        if (TryBuildExistingProxyImageUrl(trimmed, ratio, position, effectiveAuto, version, out var existingProxyUrl))
+            return existingProxyUrl;
+
+        if (string.IsNullOrWhiteSpace(provider) || string.IsNullOrWhiteSpace(id))
+            return null;
+
+        return GetActorPrimaryImageApiUrl(provider.Trim(), id.Trim(), trimmed, ratio, position, auto, version: version);
+    }
+
+    private static bool TryBuildExistingProxyImageUrl(string rawUrl, double ratio, double position, bool auto,
+        string version, out string resolvedUrl)
+    {
+        resolvedUrl = null;
+        var server = Configuration.Server;
+        if (string.IsNullOrWhiteSpace(server) || !Uri.TryCreate(server, UriKind.Absolute, out var serverUri))
+            return false;
+
+        Uri targetUri;
+        if (rawUrl.StartsWith("/v1/images/", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!Uri.TryCreate(serverUri, rawUrl, out targetUri))
+                return false;
+        }
+        else if (Uri.TryCreate(rawUrl, UriKind.Absolute, out var absoluteUri) &&
+                 string.Equals(absoluteUri.Scheme, serverUri.Scheme, StringComparison.OrdinalIgnoreCase) &&
+                 string.Equals(absoluteUri.Host, serverUri.Host, StringComparison.OrdinalIgnoreCase) &&
+                 absoluteUri.Port == serverUri.Port &&
+                 absoluteUri.AbsolutePath.StartsWith("/v1/images/", StringComparison.OrdinalIgnoreCase))
+        {
+            targetUri = absoluteUri;
+        }
+        else
+        {
+            return false;
+        }
+
+        var query = HttpUtility.ParseQueryString(targetUri.Query);
+        if (string.IsNullOrEmpty(query.Get("ratio")))
+            query.Set("ratio", ratio.ToString("R", CultureInfo.InvariantCulture));
+        if (string.IsNullOrEmpty(query.Get("pos")))
+            query.Set("pos", position.ToString("R", CultureInfo.InvariantCulture));
+        if (string.IsNullOrEmpty(query.Get("auto")))
+            query.Set("auto", auto.ToString());
+        if (string.IsNullOrEmpty(query.Get("quality")))
+            query.Set("quality", Configuration.DefaultImageQuality.ToString(CultureInfo.InvariantCulture));
+        if (!string.IsNullOrWhiteSpace(version) && string.IsNullOrEmpty(query.Get("v")))
+            query.Set("v", version.Trim());
+
+        var builder = new UriBuilder(targetUri)
+        {
+            Query = query.ToString() ?? string.Empty
+        };
+        resolvedUrl = builder.ToString();
+        return true;
     }
 
     public static string GetThumbImageApiUrl(string provider, string id)
@@ -127,8 +238,8 @@ public static class ApiClient
 #endif
     {
         var request = new HttpRequestMessage(HttpMethod.Get, url);
-        request.Headers.Add("User-Agent", DefaultUserAgent);
-        var response = await HttpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        request.Headers.Add("User-Agent", ActiveUserAgent);
+        var response = await ActiveHttpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
 #if __EMBY__
         return new HttpResponseInfo
         {
@@ -153,7 +264,12 @@ public static class ApiClient
         CancellationToken cancellationToken)
     {
         var apiUrl = ComposeInfoApiUrl(ActorInfoApi, provider, id, lazy);
-        return await GetDataAsync<ActorInfo>(apiUrl, true, cancellationToken);
+        var actor = await GetDataAsync<ActorInfo>(apiUrl, true, cancellationToken);
+        if ((!string.IsNullOrWhiteSpace(actor.Provider) &&
+             !string.Equals(actor.Provider, provider, StringComparison.OrdinalIgnoreCase)) ||
+            (!string.IsNullOrWhiteSpace(actor.Id) && !string.Equals(actor.Id, id, StringComparison.Ordinal)))
+            throw new InvalidDataException("Actor response does not match the requested identity.");
+        return actor;
     }
 
     public static async Task<MovieInfo> GetMovieInfoAsync(string provider, string id,
@@ -223,14 +339,14 @@ public static class ApiClient
 
         // Add General Headers.
         request.Headers.Add("Accept", "application/json");
-        request.Headers.Add("User-Agent", DefaultUserAgent);
+        request.Headers.Add("User-Agent", ActiveUserAgent);
 
         // Set API Authorization Token.
-        if (requireAuth && !string.IsNullOrWhiteSpace(Plugin.Instance.Configuration.Token))
+        if (requireAuth && !string.IsNullOrWhiteSpace(Configuration.Token))
             request.Headers.Authorization =
-                new AuthenticationHeaderValue("Bearer", Plugin.Instance.Configuration.Token);
+                new AuthenticationHeaderValue("Bearer", Configuration.Token);
 
-        var response = await HttpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        var response = await ActiveHttpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
 
         // Nullable forgiving reason:
         // Response is unlikely to be null.
@@ -252,12 +368,12 @@ public static class ApiClient
 
     #region Http
 
-    private static readonly HttpClient HttpClient;
+    private static readonly HttpClient DefaultHttpClient;
     private static string DefaultUserAgent => $"{Plugin.ProviderName}/{Plugin.Instance.Version}";
 
     static ApiClient()
     {
-        HttpClient = new HttpClient(new SocketsHttpHandler
+        DefaultHttpClient = new HttpClient(new SocketsHttpHandler
         {
             // Connect Timeout.
             ConnectTimeout = TimeSpan.FromSeconds(30),
@@ -271,6 +387,40 @@ public static class ApiClient
             PooledConnectionLifetime = TimeSpan.FromMinutes(10),
             PooledConnectionIdleTimeout = TimeSpan.FromSeconds(90)
         });
+    }
+
+    private sealed class TestContext
+    {
+        public TestContext(PluginConfiguration configuration, HttpClient httpClient)
+        {
+            Configuration = configuration;
+            HttpClient = httpClient;
+        }
+
+        public PluginConfiguration Configuration { get; }
+        public HttpClient HttpClient { get; }
+    }
+
+    private sealed class TestContextScope : IDisposable
+    {
+        private readonly TestContext _previous;
+        private readonly HttpClient _ownedClient;
+        private bool _disposed;
+
+        public TestContextScope(TestContext previous, HttpClient ownedClient)
+        {
+            _previous = previous;
+            _ownedClient = ownedClient;
+        }
+
+        public void Dispose()
+        {
+            if (_disposed)
+                return;
+            _disposed = true;
+            CurrentTestContext.Value = _previous;
+            _ownedClient?.Dispose();
+        }
     }
 
     #endregion

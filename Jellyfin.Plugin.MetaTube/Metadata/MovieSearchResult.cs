@@ -7,6 +7,9 @@ public class MovieSearchResult : ProviderInfo
     [JsonPropertyName("actors")]
     public string[] Actors { get; set; }
 
+    [JsonPropertyName("actor_refs")]
+    public ActorRef[] ActorRefs { get; set; }
+
     [JsonPropertyName("cover_url")]
     public string CoverUrl { get; set; }
 

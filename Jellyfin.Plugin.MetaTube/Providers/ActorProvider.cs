@@ -1,4 +1,5 @@
 using Jellyfin.Plugin.MetaTube.Extensions;
+using Jellyfin.Plugin.MetaTube.Helpers;
 using Jellyfin.Plugin.MetaTube.Metadata;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Providers;
@@ -38,7 +39,7 @@ public class ActorProvider : BaseProvider, IRemoteMetadataProvider<Person, Perso
 
         Logger.Info("Get actor info: {0}", pid.ToString());
 
-        var m = await ApiClient.GetActorInfoAsync(pid.Provider, pid.Id, cancellationToken);
+        var m = await ApiClient.GetActorInfoAsync(pid.Provider, pid.Id, pid.Update != true, cancellationToken);
 
         var result = new MetadataResult<Person>
         {
@@ -47,17 +48,18 @@ public class ActorProvider : BaseProvider, IRemoteMetadataProvider<Person, Perso
                 Name = m.Name,
                 PremiereDate = m.Birthday.GetValidDateTime(),
                 ProductionYear = m.Birthday.GetValidYear(),
-                Overview = FormatOverview(m)
+                Overview = ActorOverviewFormatter.Format(m)
             },
             HasMetadata = true
         };
 
         // Set ProviderIdModel.
-        result.Item.SetPid(Name, m.Provider, m.Id);
+        result.Item.SetPid(Name, pid.Provider, pid.Id);
 
         // Set actor nationality.
-        if (!string.IsNullOrWhiteSpace(m.Nationality))
-            result.Item.ProductionLocations = new[] { m.Nationality };
+        var nationality = ActorOverviewFormatter.SanitizePlainText(m.Nationality, multiline: false);
+        if (!string.IsNullOrWhiteSpace(nationality))
+            result.Item.ProductionLocations = new[] { nationality };
 
         return result;
     }
@@ -95,33 +97,12 @@ public class ActorProvider : BaseProvider, IRemoteMetadataProvider<Person, Perso
             {
                 Name = $"[{m.Provider}] {m.Name}",
                 SearchProviderName = Name,
-                ImageUrl = m.Images?.Any() == true
-                    ? ApiClient.GetPrimaryImageApiUrl(m.Provider, m.Id, m.Images.First(), 0.5, true)
-                    : string.Empty
+                ImageUrl = ActorImageSelection.BuildFirstCandidateUrl(m, m.Provider, m.Id) ?? string.Empty
             };
             result.SetPid(Name, m.Provider, m.Id);
             results.Add(result);
         }
 
         return results;
-    }
-
-    private static string FormatOverview(ActorInfo a)
-    {
-        var aliases = a.Aliases?.Where(alias => !string.Equals(alias, a.Name, StringComparison.OrdinalIgnoreCase))
-            .Distinct(StringComparer.OrdinalIgnoreCase);
-
-        var info = new List<(string, string)>
-        {
-            ("別名", string.Join(", ", aliases ?? Enumerable.Empty<string>())),
-            ("3サイズ", a.Measurements),
-            ("カップサイズ", a.CupSize),
-            ("身長", a.Height > 0 ? $"{a.Height}cm" : string.Empty),
-            ("血液型", !string.IsNullOrWhiteSpace(a.BloodType) ? $"{a.BloodType}型" : string.Empty),
-            ("デビュー", a.DebutDate.GetValidDateTime()?.ToString("yyyy年M月d日"))
-        };
-
-        return string.Join("\n<br>\n",
-            info.Where(kvp => !string.IsNullOrWhiteSpace(kvp.Item2)).Select(kvp => $"{kvp.Item1}: {kvp.Item2}"));
     }
 }

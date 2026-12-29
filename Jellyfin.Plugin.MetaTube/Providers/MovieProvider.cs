@@ -84,8 +84,9 @@ public class MovieProvider : BaseProvider, IRemoteMetadataProvider<Movie, MovieI
         if (string.IsNullOrWhiteSpace(pid.Id) || string.IsNullOrWhiteSpace(pid.Provider))
         {
             var searchResults = await GetMovieSearchResults(info, cancellationToken);
+            var exactMatchQuery = GetExactMatchQuery(info);
             var selectedResult = JavNumberMatcher.SelectMetadataResult(
-                info.Name, searchResults, r => r.Number);
+                exactMatchQuery, searchResults, r => r.Number);
             if (selectedResult == null)
             {
                 Logger.Info("No acceptable movie search result found for: {0}", info.Name);
@@ -115,8 +116,35 @@ public class MovieProvider : BaseProvider, IRemoteMetadataProvider<Movie, MovieI
             m.Title = Configuration.GetTitleSubstitutionTable().Substitute(m.Title);
 
         // Substitute actors.
+        var substitutedActorNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (Configuration.EnableActorSubstitution)
-            m.Actors = Configuration.GetActorSubstitutionTable().Substitute(m.Actors).ToArray();
+        {
+            var substitutionTable = Configuration.GetActorSubstitutionTable();
+            if (substitutionTable?.Any() == true)
+            {
+                var updatedActors = new List<string>();
+                foreach (var originalActor in m.Actors ?? Enumerable.Empty<string>())
+                {
+                    if (!substitutionTable.TryGetValue(originalActor, out var replacement))
+                    {
+                        updatedActors.Add(originalActor);
+                    }
+                    else if (!string.IsNullOrWhiteSpace(replacement))
+                    {
+                        updatedActors.Add(replacement);
+                        if (!string.Equals(
+                                ActorIdentitySelection.NormalizeName(originalActor),
+                                ActorIdentitySelection.NormalizeName(replacement),
+                                StringComparison.OrdinalIgnoreCase))
+                        {
+                            substitutedActorNames.Add(ActorIdentitySelection.NormalizeName(replacement));
+                        }
+                    }
+                }
+
+                m.Actors = updatedActors.ToArray();
+            }
+        }
 
         // Substitute genres.
         if (Configuration.EnableGenreSubstitution)
@@ -238,7 +266,11 @@ public class MovieProvider : BaseProvider, IRemoteMetadataProvider<Movie, MovieI
                 Type = PersonKind.Actor,
 #endif
             };
-            await SetActorImageUrl(actor, cancellationToken);
+            var allowActorRef = !substitutedActorNames.Contains(ActorIdentitySelection.NormalizeName(name));
+            var refResolution = allowActorRef
+                ? ActorIdentitySelection.ResolveMovieActorRef(name, m.ActorRefs)
+                : new ActorRefResolution(ActorRefMatchStatus.Missing, null);
+            await SetActorImageUrl(actor, refResolution, cancellationToken);
             result.AddPerson(actor);
         }
 
@@ -321,11 +353,13 @@ public class MovieProvider : BaseProvider, IRemoteMetadataProvider<Movie, MovieI
                 pid.Update != true, cancellationToken));
         }
 
+        var hasCustomProviderFilter = false;
         if (Configuration.EnableMovieProviderFilter)
         {
             if (Configuration.GetMovieProviderFilter() is { } filter &&
                 filter.Any()) // Apply only if filter is not empty.
             {
+                hasCustomProviderFilter = true;
                 // Filter out mismatched results.
                 searchResults.RemoveAll(m => !filter.Contains(m.Provider, StringComparer.OrdinalIgnoreCase));
                 // Reorder results by stable sort.
@@ -338,18 +372,28 @@ public class MovieProvider : BaseProvider, IRemoteMetadataProvider<Movie, MovieI
             }
         }
 
-        // Keep provider priority as the tie-breaker, but prefer an exact JAV number
-        // over fuzzy results from an earlier provider (MGMJ-007 vs MGMJ-070).
-        // The stable partition leaves the old order intact when nothing matches.
+        // Keep provider priority as the tie-breaker, preferring exact JavDB matches
+        // when no custom provider filter overrides order, and preferring exact JAV
+        // numbers over fuzzy results from an earlier provider (MGMJ-007 vs MGMJ-070).
+        var exactMatchQuery = GetExactMatchQuery(info);
+        searchResults = JavNumberMatcher.ExactMatchesFirst(
+            searchResults,
+            exactMatchQuery,
+            result => result.Number,
+            result => result.Provider,
+            preferExactJavDb: !hasCustomProviderFilter);
+
+        return searchResults;
+    }
+
+    private static string GetExactMatchQuery(MovieInfo info)
+    {
         var exactMatchQuery = info.Name;
 #if __EMBY__
         if (TryRestoreJavNumber(info.Name, info.Year, out var restoredExactMatchQuery))
             exactMatchQuery = restoredExactMatchQuery;
 #endif
-        searchResults = JavNumberMatcher.ExactMatchesFirst(
-            searchResults, exactMatchQuery, result => result.Number);
-
-        return searchResults;
+        return exactMatchQuery;
     }
 
 #if __EMBY__
@@ -370,10 +414,25 @@ public class MovieProvider : BaseProvider, IRemoteMetadataProvider<Movie, MovieI
     }
 #endif
 
-    private async Task SetActorImageUrl(PersonInfo actor, CancellationToken cancellationToken)
+    private async Task SetActorImageUrl(PersonInfo actor, ActorRefResolution refResolution,
+        CancellationToken cancellationToken)
     {
         try
         {
+            switch (refResolution.Status)
+            {
+                case ActorRefMatchStatus.Conflict:
+                    Logger.Warn("Conflicting actor_refs for {0}; skipping automatic actor binding", actor.Name);
+                    return;
+
+                case ActorRefMatchStatus.Matched:
+                    var matchedRef = refResolution.Match;
+                    actor.SetPid(Name, matchedRef.Provider, matchedRef.Id);
+                    await PopulateActorImageFromProviderAsync(
+                        actor, matchedRef.Provider, matchedRef.Id, matchedRef.ImageUrl, cancellationToken);
+                    return;
+            }
+
             var results = await ApiClient.SearchActorAsync(actor.Name, cancellationToken);
             if (results?.Any() != true)
             {
@@ -384,24 +443,64 @@ public class MovieProvider : BaseProvider, IRemoteMetadataProvider<Movie, MovieI
             var firstResult = ActorIdentitySelection.UniqueNameFallback(actor.Name, results);
             if (firstResult == null) return;
             actor.SetPid(Name, firstResult.Provider, firstResult.Id);
-            if (firstResult.Images?.Any() == true)
+
+            var fallbackImage = firstResult.Images?.FirstOrDefault(url => !string.IsNullOrWhiteSpace(url));
+            var fallbackProvider = firstResult.Provider;
+            var fallbackId = firstResult.Id;
+
+            // Preserve legacy Gfriends fallback when the matched identity is Gfriends.
+            foreach (var result in results.Where(result =>
+                         string.Equals(result.Provider, Gfriends, StringComparison.OrdinalIgnoreCase) &&
+                         string.Equals(result.Id, firstResult.Id, StringComparison.Ordinal) &&
+                         result.Images?.Any(url => !string.IsNullOrWhiteSpace(url)) == true))
             {
-                actor.ImageUrl = ApiClient.GetPrimaryImageApiUrl(
-                    firstResult.Provider, firstResult.Id, firstResult.Images.First(), 0.5, true);
+                fallbackProvider = result.Provider;
+                fallbackId = result.Id;
+                fallbackImage = result.Images.First(url => !string.IsNullOrWhiteSpace(url));
             }
 
-            // Use the Gfriends to update the actor profile image, if any.
-            foreach (var result in results.Where(result => result.Provider == Gfriends
-                         && result.Id == firstResult.Id && result.Images?.Any() == true))
+            await PopulateActorImageFromProviderAsync(
+                actor, firstResult.Provider, firstResult.Id, fallbackImage, cancellationToken,
+                fallbackProvider, fallbackId);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception e)
+        {
+            Logger.Error("Get actor image error: {0} ({1})", actor.Name, e.GetType().Name);
+        }
+    }
+
+    private async Task PopulateActorImageFromProviderAsync(
+        PersonInfo actor,
+        string provider,
+        string id,
+        string fallbackImageUrl,
+        CancellationToken cancellationToken,
+        string fallbackProvider = null,
+        string fallbackId = null)
+    {
+        try
+        {
+            var actorInfo = await ApiClient.GetActorInfoAsync(provider, id, cancellationToken);
+            var image = ActorImageSelection.BuildAutomaticUrl(actorInfo, provider, id);
+            if (image != null)
             {
-                actor.ImageUrl = ApiClient.GetPrimaryImageApiUrl(
-                    result.Provider, result.Id, result.Images.First(), 0.5, true);
+                actor.ImageUrl = image;
+                return;
             }
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception e)
         {
-            Logger.Error("Get actor image error: {0} ({1})", actor.Name, e.Message);
+            Logger.Warn("Get actor info for image failed: {0}:{1} ({2})", provider, id, e.GetType().Name);
+        }
+
+        if (!string.IsNullOrWhiteSpace(fallbackImageUrl))
+        {
+            actor.ImageUrl = ApiClient.ResolveActorImageApiUrl(
+                fallbackProvider ?? provider,
+                fallbackId ?? id,
+                fallbackImageUrl);
         }
     }
 
@@ -428,7 +527,11 @@ public class MovieProvider : BaseProvider, IRemoteMetadataProvider<Movie, MovieI
                 if (similarity >= 0.8)
                 {
                     if (result.Actors?.Any() == true)
+                    {
                         m.Actors = result.Actors;
+                        m.ActorRefs = null;
+                    }
+
                     return;
                 }
             }

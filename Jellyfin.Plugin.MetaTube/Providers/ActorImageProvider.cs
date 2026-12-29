@@ -18,7 +18,7 @@ public class ActorImageProvider : BaseProvider, IRemoteImageProvider, IHasOrder
 #if __EMBY__
     public ActorImageProvider(ILogManager logManager) : base(logManager.CreateLogger<ActorImageProvider>())
 #else
-    public ActorImageProvider( ILogger<ActorImageProvider> logger) : base(logger)
+    public ActorImageProvider(ILogger<ActorImageProvider> logger) : base(logger)
 #endif
     {
     }
@@ -35,15 +35,17 @@ public class ActorImageProvider : BaseProvider, IRemoteImageProvider, IHasOrder
             return Enumerable.Empty<RemoteImageInfo>();
 
         var actorInfo = await ApiClient.GetActorInfoAsync(pid.Provider, pid.Id, cancellationToken);
-
-        if (actorInfo.Images?.Any() != true)
+        var candidates = ActorImageSelection.BuildCandidates(actorInfo, pid.Provider, pid.Id);
+        if (candidates.Count == 0)
             return Enumerable.Empty<RemoteImageInfo>();
 
-        return actorInfo.Images.Select(image => new RemoteImageInfo
+        return candidates.Select(candidate => new RemoteImageInfo
         {
             ProviderName = Name,
             Type = ImageType.Primary,
-            Url = ApiClient.GetPrimaryImageApiUrl(actorInfo.Provider, actorInfo.Id, image, 0.5, true)
+            Url = candidate.Url,
+            Width = candidate.Width,
+            Height = candidate.Height
         });
     }
 

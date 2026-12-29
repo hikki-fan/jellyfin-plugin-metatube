@@ -111,6 +111,12 @@
                     </div>
 
                     <div class="inputContainer">
+                        <label class="inputLabel inputLabelUnfocused" for="txtActorPrimaryImageRatio">Actor primary image ratio:</label>
+                        <input id="txtActorPrimaryImageRatio" is="emby-input" name="txtActorPrimaryImageRatio" step="any" type="number"/>
+                        <div class="fieldDescription">Aspect ratio for actor primary images, set to 0 to keep original aspect ratio, or a negative value to use the default. (default: 0)</div>
+                    </div>
+
+                    <div class="inputContainer">
                         <label class="inputLabel inputLabelUnfocused" for="txtDefaultImageQuality">Default image quality:</label>
                         <input id="txtDefaultImageQuality" is="emby-input" max="100" min="0" name="txtDefaultImageQuality" step="1" type="number"/>
                         <div class="fieldDescription">Default compression quality for JPEG images, set between 0 and 100. (default: 90)</div>
@@ -360,6 +366,7 @@
                 page.querySelector('#chkEnableVariantBadges').checked = config.EnableVariantBadges;
                 $('#txtBadgeUrl', page).val(config.BadgeUrl).change();
                 $('#txtPrimaryImageRatio', page).val(config.PrimaryImageRatio).change();
+                $('#txtActorPrimaryImageRatio', page).val(config.ActorPrimaryImageRatio ?? 0).change();
                 $('#txtDefaultImageQuality', page).val(config.DefaultImageQuality).change();
                 page.querySelector('#chkEnableMovieProviderFilter').checked = config.EnableMovieProviderFilter;
                 $('#txtRawMovieProviderFilter', page).val(config.RawMovieProviderFilter).change();
@@ -402,6 +409,8 @@
                 config.EnableVariantBadges = $('#chkEnableVariantBadges', form).prop('checked');
                 config.BadgeUrl = $('#txtBadgeUrl', form).val();
                 config.PrimaryImageRatio = $('#txtPrimaryImageRatio', form).val();
+                var actorPrimaryImageRatio = $('#txtActorPrimaryImageRatio', form).val();
+                config.ActorPrimaryImageRatio = actorPrimaryImageRatio === '' ? 0 : Number(actorPrimaryImageRatio);
                 config.DefaultImageQuality = $('#txtDefaultImageQuality', form).val();
                 config.EnableMovieProviderFilter = $('#chkEnableMovieProviderFilter', form).prop('checked');
                 config.RawMovieProviderFilter = $('#txtRawMovieProviderFilter', form).val();

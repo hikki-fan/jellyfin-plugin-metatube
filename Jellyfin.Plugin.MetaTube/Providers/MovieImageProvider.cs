@@ -36,13 +36,16 @@ public class MovieImageProvider : BaseProvider, IRemoteImageProvider, IHasOrder
         if (string.IsNullOrWhiteSpace(pid.Id) || string.IsNullOrWhiteSpace(pid.Provider))
             return Enumerable.Empty<RemoteImageInfo>();
 
-        var selection = SubtitleMatcher.GetBadgeSelection(
-            item,
-            Plugin.Instance.Configuration.BadgeUrl,
-            Plugin.Instance.Configuration.EnableVariantBadges);
-        var badge = Plugin.Instance.Configuration.EnableBadges && selection.ShouldApplyBadge
-            ? selection.Badge
-            : default;
+        string badge = default;
+        if (Configuration.EnableBadges)
+        {
+            var selection = SubtitleMatcher.GetBadgeSelection(
+                item,
+                Configuration.BadgeUrl,
+                Configuration.EnableVariantBadges);
+            if (selection.ShouldApplyBadge)
+                badge = selection.Badge;
+        }
 
         var m = await ApiClient.GetMovieInfoAsync(pid.Provider, pid.Id, cancellationToken);
         var images = new List<RemoteImageInfo>
